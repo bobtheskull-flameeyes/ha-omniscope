@@ -1,1 +1,12 @@
-{"codeowners":["@bobtheskull-flameeyes"],"config_flow":true,"dependencies":[],"documentation":"https://github.com/bobtheskull-flameeyes/ha-omniscope","domain":"omniscope","integration_type":"helper","iot_class":"calculated","issue_tracker":"https://github.com/bobtheskull-flameeyes/ha-omniscope/issues","name":"Omniscope","requirements":[],"version":"0.1.0"}
+{
+  "domain": "omniscope",
+  "name": "Omniscope",
+  "codeowners": ["@bobtheskull-flameeyes"],
+  "config_flow": true,
+  "documentation": "https://github.com/bobtheskull-flameeyes/ha-omniscope",
+  "integration_type": "helper",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/bobtheskull-flameeyes/ha-omniscope/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}
