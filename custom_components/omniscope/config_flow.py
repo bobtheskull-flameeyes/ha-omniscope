@@ -60,8 +60,10 @@ _CHILD_SELECTOR = selector.EntitySelector(
 )
 
 
-def _parse_renames(text: str | None) -> dict[str, str]:
+def _parse_renames(text: str | dict[str, str] | None) -> dict[str, str]:
     """Parse 'Old name=New name' lines into a dict."""
+    if isinstance(text, dict):
+        return {str(k): str(v) for k, v in text.items() if k and v}
     renames: dict[str, str] = {}
     for line in (text or "").splitlines():
         if "=" in line:
@@ -71,12 +73,49 @@ def _parse_renames(text: str | None) -> dict[str, str]:
     return renames
 
 
-def _format_renames(renames: dict[str, str] | None) -> str:
-    return "\n".join(f"{old}={new}" for old, new in (renames or {}).items())
+def _format_renames(renames: dict[str, str] | str | None) -> str:
+    return "\n".join(f"{old}={new}" for old, new in _parse_renames(renames).items())
 
 
-def _parse_csv(text: str | None) -> list[str]:
+def _options_suggested_values(options: dict[str, Any]) -> dict[str, Any]:
+    """Stored options -> form suggested values.
+
+    Stored types differ from form types for the text fields (renames are
+    a dict, sentinels/metadata order are lists); passing the stored
+    values straight to add_suggested_values_to_schema put objects in
+    text fields, which the frontend rendered as [object Object] and
+    validation rejected with "expected str". Convert every field to
+    its form type here, and drop None values so optional entity/device
+    selectors render empty instead of suggesting null.
+    """
+    suggested: dict[str, Any] = {}
+    for key, value in options.items():
+        if value is None:
+            continue
+        if key == CONF_SOURCE_RENAMES:
+            suggested[key] = _format_renames(value)
+        elif key in (CONF_SENTINELS, CONF_METADATA_ORDER):
+            suggested[key] = _format_csv(value)
+        else:
+            # hidden_sources / power_on_roles: list (multiple select);
+            # state_rule / device_link / browse_entity / device_id: str;
+            # selection_timeout: number. Stored type == form type.
+            suggested[key] = value
+    return suggested
+
+
+def _without_none(values: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in values.items() if v is not None}
+
+
+def _parse_csv(text: str | list[str] | None) -> list[str]:
+    if isinstance(text, list):
+        return [str(part).strip() for part in text if str(part).strip()]
     return [part.strip() for part in (text or "").split(",") if part.strip()]
+
+
+def _format_csv(values: list[str] | str | None) -> str:
+    return ", ".join(_parse_csv(values))
 
 
 class OmniscopeConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -198,7 +237,7 @@ class OmniscopeConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_show_form(
             step_id="reconfigure",
             data_schema=self.add_suggested_values_to_schema(
-                self._role_schema(defaults), defaults
+                self._role_schema(defaults), _without_none(defaults)
             ),
             errors=errors,
         )
@@ -262,11 +301,13 @@ class OmniscopeOptionsFlow(OptionsFlow):
                 ): selector.TextSelector(selector.TextSelectorConfig(multiline=True)),
                 vol.Optional(
                     CONF_SENTINELS,
-                    default=", ".join(options.get(CONF_SENTINELS) or DEFAULT_SENTINELS),
+                    default=_format_csv(
+                        options.get(CONF_SENTINELS) or DEFAULT_SENTINELS
+                    ),
                 ): selector.TextSelector(),
                 vol.Optional(
                     CONF_METADATA_ORDER,
-                    default=", ".join(
+                    default=_format_csv(
                         options.get(CONF_METADATA_ORDER) or DEFAULT_METADATA_ORDER
                     ),
                 ): selector.TextSelector(),
@@ -315,7 +356,9 @@ class OmniscopeOptionsFlow(OptionsFlow):
         )
         return self.async_show_form(
             step_id="init",
-            data_schema=self.add_suggested_values_to_schema(schema, dict(options)),
+            data_schema=self.add_suggested_values_to_schema(
+                schema, _options_suggested_values(dict(options))
+            ),
             errors=errors,
         )
 

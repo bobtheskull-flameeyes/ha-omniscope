@@ -181,3 +181,107 @@ async def test_expansion_subentry_reconfigure_flow(hass: HomeAssistant) -> None:
     source_list = hass.states.get(OMNI).attributes["source_list"]
     assert "Streamer" in source_list
     assert "Console" in source_list
+
+
+def _suggested_values(result) -> dict:
+    """Extract {field: suggested_value} from a flow form result."""
+    suggested = {}
+    for key in result["data_schema"].schema:
+        description = getattr(key, "description", None) or {}
+        if "suggested_value" in description:
+            suggested[str(key)] = description["suggested_value"]
+    return suggested
+
+
+async def test_options_flow_round_trip(hass: HomeAssistant) -> None:
+    """Reopening Configure and submitting unchanged must succeed.
+
+    Regression: stored options (renames dict, sentinels/order lists)
+    were passed raw as suggested values for text fields, rendering as
+    [object Object] and failing validation with "expected str".
+    """
+    set_children(hass)
+    stored = {
+        "hidden_sources": ["AV", "Help"],
+        "source_renames": {"PortalBox": "Portal"},
+        "sentinels": ["App", "Smart TV"],
+        "metadata_order": ["playback", "audio", "display"],
+        "power_on_roles": ["display", "audio"],
+        "state_rule": "any",
+        "selection_timeout": 5,
+        "browse_entity": None,
+        "device_link": "own",
+        "device_id": None,
+    }
+    entry = make_entry(hass, subentries=[], options=dict(stored))
+    await setup_omniscope(hass, entry)
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    suggested = _suggested_values(result)
+    assert suggested["source_renames"] == "PortalBox=Portal"
+    assert suggested["sentinels"] == "App, Smart TV"
+    assert suggested["metadata_order"] == "playback, audio, display"
+    assert suggested["hidden_sources"] == ["AV", "Help"]
+    assert suggested["power_on_roles"] == ["display", "audio"]
+    assert "browse_entity" not in suggested
+    assert "device_id" not in suggested
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], suggested
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    assert dict(entry.options) == stored
+
+
+async def test_reconfigure_flow_round_trip(hass: HomeAssistant) -> None:
+    set_children(hass)
+    entry = make_entry(hass, subentries=[])
+    await setup_omniscope(hass, entry)
+    original_data = dict(entry.data)
+    result = await entry.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    suggested = _suggested_values(result)
+    assert suggested["display_entity"] == TV
+    assert suggested["audio_entity"] == SOUNDBAR
+    assert suggested["playback_entity"] == CAST
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], suggested
+    )
+    assert result["type"] is FlowResultType.ABORT
+    await hass.async_block_till_done()
+    assert entry.title == "Home Theatre"
+    assert dict(entry.data) == original_data
+
+
+async def test_expansion_subentry_reconfigure_round_trip(
+    hass: HomeAssistant,
+) -> None:
+    set_children(hass)
+    entry = make_entry(hass)
+    await setup_omniscope(hass, entry)
+    subentry = next(
+        s for s in entry.subentries.values() if s.unique_id == "HDMI 3 (eARC/ARC)"
+    )
+    original_data = dict(subentry.data)
+    result = await hass.config_entries.subentries.async_init(
+        (entry.entry_id, "expansion"),
+        context={
+            "source": config_entries.SOURCE_RECONFIGURE,
+            "subentry_id": subentry.subentry_id,
+        },
+    )
+    assert result["type"] is FlowResultType.FORM
+    # Subentry schema carries formatted defaults, not suggested values;
+    # submitting the form-type equivalents must round-trip.
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {
+            "parent_source": original_data["parent_source"],
+            "child_entity": original_data["child_entity"],
+            "hidden_options": list(original_data["hidden_options"]),
+            "option_renames": "HDMI1=Media Server\nHDMI2=Games Console",
+        },
+    )
+    assert result["type"] is FlowResultType.ABORT
+    await hass.async_block_till_done()
+    assert dict(subentry.data) == original_data
