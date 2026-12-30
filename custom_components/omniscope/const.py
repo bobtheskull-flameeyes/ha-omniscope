@@ -45,7 +45,11 @@ DEFAULT_METADATA_ORDER = [ROLE_PLAYBACK, ROLE_DISPLAY, ROLE_AUDIO]
 DEFAULT_POWER_ON_ROLES = [ROLE_DISPLAY, ROLE_AUDIO]
 DEFAULT_STATE_RULE = "any"
 DEFAULT_SELECTION_TIMEOUT = 10
-DEFAULT_DEVICE_LINK = "display"
+# Own service device by default: attaching to the display's device makes
+# Home Assistant prefix the friendly name and initial entity ID with the
+# area/device name, doubling the entry title. Display/selected attachment
+# remains available in options for those who prefer it.
+DEFAULT_DEVICE_LINK = "own"
 
 STATE_RULES = ("any", "all", "display")
 DEVICE_LINKS = ("display", "selected", "own", "none")

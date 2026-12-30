@@ -111,10 +111,22 @@ def detect_source(
     display_source: str | None,
     child_current: dict[str, str | None],
     app_fallback: str | None,
+    corroborating_texts: tuple[str, ...] = (),
 ) -> str | None:
     """Work out which flattened source is currently active.
 
     Expansions are more specific than pass-through sources, so they win.
+
+    Some displays report no ``source`` at all while showing an HDMI input
+    (observed on a Bravia TV on its eARC input: state ``on``, sentinel
+    title, no source attribute). The playback entity's title, however,
+    often encodes the input, e.g. "Soundbar HDMI 3 (eARC/ARC)". So when
+    the display source is missing, an expansion may still match if the
+    child reports one of its exposed options *and* a corroborating text
+    (display/playback/audio title or app name) contains the exact parent
+    input name. Without corroboration, or with several corroborated
+    expansions, we do not guess: the app fallback applies as before. A
+    matched expansion always wins over the app fallback.
     """
     if display_source is not None:
         for option in options:
@@ -132,6 +144,20 @@ def detect_source(
         # Display is on an input we do not expose (hidden or expanded with
         # an unknown child option): report nothing rather than guessing.
         return None
+
+    texts = [text.casefold() for text in corroborating_texts if text]
+    corroborated: list[str] = []
+    for option in options:
+        if not option.is_expansion:
+            continue
+        if child_current.get(option.child_entity or "") != option.child_option:
+            continue
+        parent = option.display_source.casefold()
+        if any(parent in text for text in texts):
+            corroborated.append(option.name)
+    distinct = list(dict.fromkeys(corroborated))
+    if len(distinct) == 1:
+        return distinct[0]
     return app_fallback
 
 
@@ -230,13 +256,19 @@ def resolve_metadata(
     if title_provider is not None:
         state = states_by_role.get(title_provider)
         if state is not None:
-            for attribute in (
-                "media_duration",
-                "media_position",
-                "media_position_updated_at",
-                "shuffle",
-                "repeat",
-            ):
+            # Some playback entities report duration 0 with a huge
+            # position (e.g. Cast mirroring a TV input). A non-positive
+            # or missing duration means there is no meaningful progress
+            # to show, so omit position/duration entirely rather than
+            # exposing a nonsense progress bar.
+            duration = state.attributes.get("media_duration")
+            if isinstance(duration, (int, float)) and duration > 0:
+                resolved["media_duration"] = duration
+                for attribute in ("media_position", "media_position_updated_at"):
+                    value = state.attributes.get(attribute)
+                    if value is not None:
+                        resolved[attribute] = value
+            for attribute in ("shuffle", "repeat"):
                 value = state.attributes.get(attribute)
                 if value is not None:
                     resolved[attribute] = value

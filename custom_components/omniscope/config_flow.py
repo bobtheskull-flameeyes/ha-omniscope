@@ -182,7 +182,7 @@ class OmniscopeConfigFlow(ConfigFlow, domain=DOMAIN):
             own_id = own_entity_id.entity_id if own_entity_id else None
             errors = self._validate_roles(user_input, own_id)
             if not errors:
-                return self.async_update_reload_and_abort(
+                return self.async_update_and_abort(
                     entry,
                     title=user_input[CONF_NAME],
                     data_updates={
@@ -382,7 +382,7 @@ class ExpansionSubentryFlow(ConfigSubentryFlow):
         """Edit an existing expansion."""
         subentry = self._get_reconfigure_subentry()
         if user_input is not None:
-            return self.async_update_reload_and_abort(
+            return self.async_update_and_abort(
                 self._get_entry(),
                 subentry,
                 title=f"{user_input[CONF_PARENT_SOURCE]} expansion",

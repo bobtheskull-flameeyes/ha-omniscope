@@ -352,3 +352,153 @@ async def test_extra_attributes(hass: HomeAssistant) -> None:
     assert "active_provider" in attrs
     assert attrs["pending_source"] is None
     assert attrs["friendly_name"] == "Home Theatre"
+
+
+async def test_source_detection_corroborated_expansion(
+    hass: HomeAssistant,
+) -> None:
+    """Display reports no source; playback title encodes the input.
+
+    Live-hardware shape: TV on its eARC input reports state on, a
+    sentinel title and no source attribute; the soundbar reports its
+    HDMI1; Cast reports playing with app "TV" and a title containing
+    the parent input name. The expanded source must win over the app
+    fallback.
+    """
+    set_children(
+        hass,
+        tv_source=None,
+        tv_title="Smart TV",
+        soundbar_source="HDMI1",
+        cast_state="playing",
+        cast_title="Soundbar HDMI 3 (eARC/ARC)",
+        cast_app="TV",
+    )
+    await setup_omniscope(hass, make_entry(hass))
+    assert hass.states.get(OMNI).attributes["source"] == "Media Server"
+
+
+async def test_source_detection_no_corroboration_no_guess(
+    hass: HomeAssistant,
+) -> None:
+    """Child option matches but nothing corroborates the parent input."""
+    set_children(
+        hass,
+        tv_source=None,
+        soundbar_source="HDMI1",
+        cast_state="playing",
+        cast_title="Cast Movie",
+        cast_app="TV",
+    )
+    await setup_omniscope(hass, make_entry(hass))
+    # No expansion guess; the app fallback still applies.
+    assert hass.states.get(OMNI).attributes["source"] == "TV"
+
+
+async def test_source_detection_display_source_wins_over_title(
+    hass: HomeAssistant,
+) -> None:
+    """A present display source that differs blocks the expansion."""
+    set_children(
+        hass,
+        tv_source="HDMI 1",
+        soundbar_source="HDMI1",
+        cast_state="playing",
+        cast_title="Soundbar HDMI 3 (eARC/ARC)",
+        cast_app="TV",
+    )
+    await setup_omniscope(hass, make_entry(hass))
+    assert hass.states.get(OMNI).attributes["source"] == "HDMI 1"
+
+
+async def test_source_detection_ambiguous_corroboration(
+    hass: HomeAssistant,
+) -> None:
+    """Two corroborated expansions: fall through rather than guess."""
+    set_children(
+        hass,
+        tv_source=None,
+        soundbar_source="HDMI1",
+        switch_option="Media Box",
+        cast_state="playing",
+        cast_title="HDMI 2 and HDMI 3 (eARC/ARC)",
+        cast_app="TV",
+    )
+    await setup_omniscope(hass, make_entry(hass))
+    assert hass.states.get(OMNI).attributes["source"] == "TV"
+
+
+async def test_metadata_zero_duration_omits_position(
+    hass: HomeAssistant,
+) -> None:
+    """Duration 0 with a huge position is not meaningful progress."""
+    set_children(
+        hass,
+        tv_title="App",
+        cast_state="playing",
+        cast_duration=0,
+        cast_position=60992,
+    )
+    await setup_omniscope(hass, make_entry(hass))
+    attrs = hass.states.get(OMNI).attributes
+    assert attrs["media_title"] == "Cast Movie"
+    assert "media_duration" not in attrs
+    assert "media_position" not in attrs
+
+
+def _register_tv_device(hass: HomeAssistant) -> None:
+    """Give the TV entity a device in an area, like a real install."""
+    from homeassistant.helpers import device_registry as dr
+    from homeassistant.helpers import entity_registry as er
+    from pytest_homeassistant.common import MockConfigEntry
+
+    tv_entry = MockConfigEntry(domain="tv_integration", title="Living Room TV")
+    tv_entry.add_to_hass(hass)
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=tv_entry.entry_id,
+        identifiers={("tv_integration", "tv-1")},
+        name="Living Room TV",
+        suggested_area="Lounge",
+    )
+    registry = er.async_get(hass)
+    tv_entity = registry.async_get_or_create(
+        "media_player",
+        "tv_integration",
+        "tv-1",
+        config_entry=tv_entry,
+        device_id=device.id,
+        suggested_object_id="tv",
+    )
+    if tv_entity.entity_id != TV:
+        registry.async_update_entity(tv_entity.entity_id, new_entity_id=TV)
+
+
+async def test_naming_default_own_device(hass: HomeAssistant) -> None:
+    """Default: friendly name and entity ID come from the title alone."""
+    _register_tv_device(hass)
+    set_children(hass)
+    await setup_omniscope(hass, make_entry(hass))
+    state = hass.states.get(OMNI)
+    assert state is not None
+    assert state.attributes["friendly_name"] == "Home Theatre"
+
+
+async def test_naming_display_device_link(hass: HomeAssistant) -> None:
+    """Display-device attachment: ID from title, HA prefixes the name."""
+    _register_tv_device(hass)
+    set_children(hass)
+    entry = make_entry(
+        hass,
+        options={
+            "hidden_sources": ["AV", "Help"],
+            "source_renames": {"PortalBox": "Portal"},
+            "selection_timeout": 1,
+            "device_link": "display",
+        },
+    )
+    await setup_omniscope(hass, entry)
+    state = hass.states.get(OMNI)
+    assert state is not None
+    # Home Assistant composes "<device> <entity>" for device-attached
+    # entities; the suggested entity ID is still title-only.
+    assert state.attributes["friendly_name"] == "Living Room TV Home Theatre"

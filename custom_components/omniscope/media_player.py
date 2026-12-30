@@ -25,6 +25,7 @@ from homeassistant.helpers.device import async_entity_id_to_device
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.util import slugify
 
 from . import OmniscopeConfigEntry
 from .config import OmniscopeConfig, parse_config
@@ -74,7 +75,6 @@ async def async_setup_entry(
 class OmniscopeMediaPlayer(MediaPlayerEntity):
     """A media player merged from display/audio/playback child entities."""
 
-    _attr_has_entity_name = False
     _attr_should_poll = False
 
     def __init__(self, hass: HomeAssistant, entry: OmniscopeConfigEntry) -> None:
@@ -82,7 +82,11 @@ class OmniscopeMediaPlayer(MediaPlayerEntity):
         self.hass = hass
         self._entry = entry
         self._config: OmniscopeConfig = parse_config(entry)
-        self._attr_name = entry.title
+        # Suggest the entity ID from the entry title alone. Without this,
+        # Home Assistant derives the initial ID from area + device +
+        # entity name parts, producing e.g.
+        # media_player.lounge_<tv model>_home_theatre.
+        self.entity_id = f"media_player.{slugify(entry.title) or 'omniscope'}"
         self._attr_unique_id = entry.entry_id
         self._attr_device_class = MediaPlayerDeviceClass(self._config.device_class)
         self._pending_source: str | None = None
@@ -92,14 +96,23 @@ class OmniscopeMediaPlayer(MediaPlayerEntity):
     # -- device attachment -------------------------------------------------
 
     def _link_device(self) -> None:
-        """Attach to an existing device, following the core helper pattern.
+        """Attach to a device and set the entity name accordingly.
 
-        Like Generic Thermostat, the entity is linked to the source
-        entity's device via ``device_entry``; Omniscope's config entry is
-        never added to that device.
+        Display/selected attachment follows the core helper pattern (like
+        Generic Thermostat): the entity is linked to the source entity's
+        device via ``device_entry`` and Omniscope's config entry is never
+        added to that device. Home Assistant prefixes the friendly name
+        of a device-attached entity with the device name, so that mode
+        reads "<device> <title>".
+
+        The default is an own service-type device named after the entry
+        title, with the entity as its primary (unnamed) entity, so the
+        friendly name is exactly the entry title.
         """
         config = self._config
         if config.device_link == "none":
+            self._attr_has_entity_name = False
+            self._attr_name = self._entry.title
             return
         device_entry = None
         if config.device_link == "display":
@@ -108,8 +121,12 @@ class OmniscopeMediaPlayer(MediaPlayerEntity):
             device_entry = dr.async_get(self.hass).async_get(config.device_id)
         if device_entry is not None:
             self.device_entry = device_entry
+            self._attr_has_entity_name = False
+            self._attr_name = self._entry.title
             return
-        # No device to link to: own service-type device.
+        # Own service-type device (default, or no device to link to).
+        self._attr_has_entity_name = True
+        self._attr_name = None
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, self._entry.entry_id)},
             name=self._entry.title,
@@ -257,11 +274,23 @@ class OmniscopeMediaPlayer(MediaPlayerEntity):
         playback_state = self._role_state(ROLE_PLAYBACK)
         if playback_state is not None:
             app_fallback = playback_state.attributes.get("app_name")
+        # Texts that may corroborate which display input is showing when
+        # the display itself reports no source (see detect_source).
+        corroborating: list[str] = []
+        for role in ROLES:
+            role_state = self._role_state(role)
+            if role_state is None:
+                continue
+            for attribute in ("media_title", "app_name"):
+                value = role_state.attributes.get(attribute)
+                if isinstance(value, str) and value:
+                    corroborating.append(value)
         return detect_source(
             self._source_options(),
             str(display_source) if display_source is not None else None,
             child_current,
             str(app_fallback) if app_fallback else None,
+            tuple(corroborating),
         )
 
     # -- state and attributes ---------------------------------------------

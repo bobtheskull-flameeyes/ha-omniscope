@@ -76,9 +76,19 @@ Settings → Devices & services → Add integration → **Omniscope**.
    sentinels/order, power targets, selection timeout, an optional
    browse/play entity, and device attachment.
 
-By default the merged player is attached to the display's device, following
-the same pattern as core helpers such as Generic Thermostat. This can be
-changed in options.
+By default the merged player gets its own service device named after the
+player, so its friendly name and entity ID come from the name you gave it
+alone. In options it can instead be attached to the display's device (the
+core helper pattern, as Generic Thermostat does) or another selected
+device; Home Assistant then prefixes the friendly name with that device's
+name.
+
+Some displays report no source at all while showing an HDMI input. When
+that happens, Omniscope still detects an expanded source if the child
+entity reports one of its options and a title or app name from a role
+entity contains the exact parent input name (for example a Cast title
+like "Soundbar HDMI 3 (eARC/ARC)"). Without that corroboration it does
+not guess.
 
 ### Extra attributes
 

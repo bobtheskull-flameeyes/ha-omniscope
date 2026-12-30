@@ -139,3 +139,45 @@ async def test_expansion_subentry_flow(hass: HomeAssistant) -> None:
     assert len(entry.subentries) == 1
     # Reloaded entity now exposes the expanded sources.
     assert "Media Box" in hass.states.get(OMNI).attributes["source_list"]
+
+
+async def test_expansion_subentry_reconfigure_flow(hass: HomeAssistant) -> None:
+    """Editing an expansion must succeed, not "Unknown error occurred".
+
+    Regression: the flow used async_update_reload_and_abort while the
+    entry has an update listener, which raises ValueError after the
+    update has already been applied.
+    """
+    set_children(hass)
+    entry = make_entry(hass)
+    await setup_omniscope(hass, entry)
+    subentry = next(
+        s for s in entry.subentries.values() if s.unique_id == "HDMI 3 (eARC/ARC)"
+    )
+    result = await hass.config_entries.subentries.async_init(
+        (entry.entry_id, "expansion"),
+        context={
+            "source": config_entries.SOURCE_RECONFIGURE,
+            "subentry_id": subentry.subentry_id,
+        },
+    )
+    assert result["type"] is FlowResultType.FORM
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {
+            "parent_source": "HDMI 3 (eARC/ARC)",
+            "child_entity": SOUNDBAR,
+            "hidden_options": ["TV", "Analog", "Bluetooth Audio"],
+            "option_renames": "HDMI1=Streamer\nHDMI2=Console",
+        },
+    )
+    assert result["type"] is FlowResultType.ABORT
+    await hass.async_block_till_done()
+    assert subentry.data["option_renames"] == {
+        "HDMI1": "Streamer",
+        "HDMI2": "Console",
+    }
+    # The update listener reloaded the entry with the new names.
+    source_list = hass.states.get(OMNI).attributes["source_list"]
+    assert "Streamer" in source_list
+    assert "Console" in source_list

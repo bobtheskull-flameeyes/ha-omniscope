@@ -75,6 +75,10 @@ def set_children(
     soundbar_state: str = "idle",
     soundbar_source: str | None = "HDMI1",
     cast_state: str = "idle",
+    cast_title: str | None = "Cast Movie",
+    cast_app: str | None = "Video App",
+    cast_duration: int | None = 3600,
+    cast_position: int | None = 120,
     switch_option: str = "Media Box",
 ) -> None:
     """Create the generic reference-setup child entities."""
@@ -114,13 +118,13 @@ def set_children(
         cast_state,
         {
             "friendly_name": "Cast",
-            "media_title": "Cast Movie",
+            "media_title": cast_title,
             "media_artist": "Cast Artist",
             "media_album_name": "Cast Album",
             "media_content_type": "video",
-            "media_duration": 3600,
-            "media_position": 120,
-            "app_name": "Video App",
+            "media_duration": cast_duration,
+            "media_position": cast_position,
+            "app_name": cast_app,
             "supported_features": int(CAST_FEATURES),
         },
     )
